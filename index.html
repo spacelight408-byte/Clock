@@ -1,0 +1,848 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>블랙 시계</title>
+<meta name="description" content="순수 검은 OLED 배경에 숫자만 빛나는 미니멀 디지털 시계">
+<meta name="theme-color" content="#000000">
+<meta name="color-scheme" content="dark">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="블랙 시계">
+
+<link rel="manifest" href="./manifest.json">
+<link rel="icon" type="image/svg+xml" href="./icon.svg">
+<link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
+<link rel="apple-touch-icon" href="./icon-192.png">
+
+<!-- Seven-segment display font (only digits/colon are used). If this fails or we are offline,
+     the font stack below falls back to a local monospace face. -->
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/dseg@0.46.0/css/dseg.css">
+
+<style>
+  /*
+    Look: pure OLED bedside digital clock.
+    Ground: exact #000000 edge-to-edge so nothing emits light except the time.
+    Layout: digits centered in full viewport, zero chrome on load; tapping anywhere
+    slides up a quiet dark settings drawer at the bottom and tapping outside hides it.
+  */
+
+  /* Same DSEG7 Classic face as the CDN stylesheet, declared with font-display: swap
+     so digits fall back to monospace immediately while the font loads (or offline). */
+  @font-face {
+    font-family: "DSEG7 Classic";
+    src: url("https://cdn.jsdelivr.net/npm/dseg@0.46.0/fonts/DSEG7-Classic/DSEG7Classic-Regular.woff2") format("woff2"),
+         url("https://cdn.jsdelivr.net/npm/dseg@0.46.0/fonts/DSEG7-Classic/DSEG7Classic-Regular.woff") format("woff"),
+         url("https://cdn.jsdelivr.net/npm/dseg@0.46.0/fonts/DSEG7-Classic/DSEG7Classic-Regular.ttf") format("truetype");
+    font-weight: 400;
+    font-style: normal;
+    font-display: swap;
+    unicode-range: U+0030-0039, U+003A;
+  }
+
+  :root {
+    --digit-color: #FFFFFF;
+    --digit-opacity: 1;
+    --fit: 1;
+    --sheet-bg: rgba(18, 18, 20, 0.94);
+    --sheet-border: rgba(255, 255, 255, 0.12);
+    --chip-bg: rgba(255, 255, 255, 0.08);
+    --chip-active-bg: #FFFFFF;
+    --chip-active-fg: #000000;
+    --text-main: #F5F5F7;
+    --text-muted: rgba(245, 245, 247, 0.62);
+    --font-ui: "Pretendard", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
+    --font-digit: "DSEG7 Classic", "DSEG7-Classic", "JetBrains Mono", "SFMono-Regular", ui-monospace, monospace;
+  }
+
+  * {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    background: #000000;
+    color: var(--text-main);
+    font-family: var(--font-ui);
+    overflow: hidden;
+    overscroll-behavior: none;
+    touch-action: manipulation;
+  }
+
+  .stage {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background: #000000;
+    cursor: pointer;
+    padding:
+      max(16px, env(safe-area-inset-top))
+      max(16px, env(safe-area-inset-right))
+      max(16px, env(safe-area-inset-bottom))
+      max(16px, env(safe-area-inset-left));
+  }
+
+  .stage:focus-visible {
+    outline: 1px solid rgba(255, 255, 255, 0.25);
+    outline-offset: -8px;
+  }
+
+  .clock-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    opacity: var(--digit-opacity);
+    transition: opacity 160ms ease;
+    width: 100%;
+    text-align: center;
+    pointer-events: none;
+  }
+
+  .time-row {
+    display: inline-flex;
+    align-items: baseline;
+    justify-content: center;
+    color: var(--digit-color);
+    line-height: 1;
+    white-space: nowrap;
+  }
+
+  .time-digits {
+    font-family: var(--font-digit);
+    font-size: calc(min(22vw, 36vh, 260px) * var(--fit));
+    letter-spacing: 0.03em;
+    font-variant-numeric: tabular-nums;
+    font-weight: 400;
+  }
+
+  body.show-sec .time-digits {
+    font-size: calc(min(15.5vw, 27vh, 200px) * var(--fit));
+  }
+
+  body.font-sans .time-digits,
+  body.font-sans .seconds {
+    font-family: var(--font-ui);
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+
+  .colon {
+    display: inline-block;
+    transition: opacity 140ms ease;
+  }
+
+  .colon.dim {
+    opacity: 0.14;
+  }
+
+  .seconds {
+    font-family: var(--font-digit);
+    font-size: calc(min(7.6vw, 13vh, 96px) * var(--fit));
+    margin-left: 0.14em;
+    opacity: 0.85;
+    font-variant-numeric: tabular-nums;
+    font-weight: 400;
+  }
+
+  .ampm {
+    font-family: var(--font-ui);
+    font-size: calc(min(3.4vw, 5.6vh, 30px) * var(--fit));
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    margin-right: 0.35em;
+    opacity: 0.72;
+  }
+
+  .date-line {
+    font-family: var(--font-ui);
+    font-size: clamp(14px, 2.8vw, 26px);
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    color: var(--digit-color);
+    opacity: 0.58;
+    white-space: nowrap;
+  }
+
+  /* Quiet hidden drawer opened only when user taps screen */
+  .backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.32);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 180ms ease;
+  }
+
+  .backdrop.open {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .sheet {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    max-width: 520px;
+    max-height: 92vh;
+    max-height: 92dvh;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    margin: 0 auto;
+    background: var(--sheet-bg);
+    border-top: 1px solid var(--sheet-border);
+    border-left: 1px solid var(--sheet-border);
+    border-right: 1px solid var(--sheet-border);
+    border-radius: 22px 22px 0 0;
+    padding: 18px 20px calc(22px + env(safe-area-inset-bottom));
+    transform: translateY(104%);
+    visibility: hidden;
+    transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 220ms;
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    user-select: none;
+  }
+
+  .sheet.open {
+    transform: translateY(0);
+    visibility: visible;
+    transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0s;
+  }
+
+  .sheet-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 14px;
+  }
+
+  .sheet-title {
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--text-main);
+  }
+
+  .close-btn {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 14px;
+    border-radius: 999px;
+    border: 1px solid var(--sheet-border);
+    background: var(--chip-bg);
+    color: var(--text-main);
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .close-btn:active {
+    transform: scale(0.96);
+  }
+
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  }
+
+  .row:last-child {
+    border-bottom: none;
+    padding-bottom: 4px;
+  }
+
+  .label {
+    font-size: 15px;
+    color: var(--text-main);
+    flex-shrink: 0;
+  }
+
+  .segmented {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .chip {
+    min-height: 44px;
+    min-width: 56px;
+    padding: 0 14px;
+    border-radius: 12px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: var(--chip-bg);
+    color: var(--text-main);
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: transform 90ms ease, background 120ms ease, color 120ms ease;
+  }
+
+  .chip:active {
+    transform: scale(0.95);
+  }
+
+  .chip.active {
+    background: var(--chip-active-bg);
+    color: var(--chip-active-fg);
+    border-color: var(--chip-active-bg);
+  }
+
+  .swatches {
+    display: flex;
+    gap: 10px;
+  }
+
+  .swatch {
+    width: 44px;
+    height: 44px;
+    border-radius: 999px;
+    border: 2px solid transparent;
+    padding: 4px;
+    background: transparent;
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+  }
+
+  .swatch span {
+    width: 100%;
+    height: 100%;
+    border-radius: 999px;
+    display: block;
+  }
+
+  .swatch.active {
+    border-color: #FFFFFF;
+  }
+
+  .swatch:active {
+    transform: scale(0.92);
+  }
+
+  .slider-wrap {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: 1;
+    max-width: 220px;
+  }
+
+  input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 44px;
+    background: transparent;
+    cursor: pointer;
+  }
+
+  input[type="range"]::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.24);
+  }
+
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 22px;
+    height: 22px;
+    margin-top: -9px;
+    border-radius: 999px;
+    background: #FFFFFF;
+  }
+
+  input[type="range"]::-moz-range-track {
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.24);
+  }
+
+  input[type="range"]::-moz-range-thumb {
+    width: 22px;
+    height: 22px;
+    border: none;
+    border-radius: 999px;
+    background: #FFFFFF;
+  }
+
+  .bright-val {
+    min-width: 42px;
+    text-align: right;
+    font-size: 14px;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .hidden {
+    display: none !important;
+  }
+
+  /* Short landscape screens: keep the drawer compact so everything fits */
+  @media (max-height: 480px) {
+    .sheet {
+      padding-top: 12px;
+      padding-bottom: calc(14px + env(safe-area-inset-bottom));
+    }
+    .sheet-head {
+      margin-bottom: 6px;
+    }
+    .row {
+      padding: 4px 0;
+    }
+    .chip {
+      min-height: 40px;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .sheet, .backdrop, .colon, .clock-wrap, .chip, .swatch, .close-btn {
+      transition: none;
+    }
+  }
+</style>
+</head>
+<body>
+  <main class="stage" id="stage" role="button" tabindex="0" aria-label="시계 화면. 탭하면 설정이 열립니다">
+    <div class="clock-wrap" id="clockWrap">
+      <div class="time-row" id="timeRow">
+        <span class="ampm hidden" id="ampm" aria-hidden="true"></span>
+        <span class="time-digits" aria-label="현재 시간"><span id="hh">00</span><span class="colon" id="colon">:</span><span id="mm">00</span></span>
+        <span class="seconds hidden" id="ss" aria-hidden="true">00</span>
+      </div>
+      <div class="date-line hidden" id="dateLine"></div>
+    </div>
+  </main>
+
+  <div class="backdrop" id="backdrop" aria-hidden="true"></div>
+
+  <section class="sheet" id="sheet" aria-label="시계 설정" aria-hidden="true">
+    <div class="sheet-head">
+      <div class="sheet-title">시계 설정</div>
+      <button class="close-btn" id="closeBtn" type="button">완료</button>
+    </div>
+
+    <div class="row">
+      <span class="label" id="lbl-hour">시간 형식</span>
+      <div class="segmented" role="group" aria-labelledby="lbl-hour">
+        <button class="chip" data-key="hour24" data-val="true" type="button">24시간</button>
+        <button class="chip" data-key="hour24" data-val="false" type="button">12시간</button>
+      </div>
+    </div>
+
+    <div class="row">
+      <span class="label" id="lbl-sec">초 표시</span>
+      <div class="segmented" role="group" aria-labelledby="lbl-sec">
+        <button class="chip" data-key="showSec" data-val="false" type="button">끄기</button>
+        <button class="chip" data-key="showSec" data-val="true" type="button">켜기</button>
+      </div>
+    </div>
+
+    <div class="row">
+      <span class="label" id="lbl-date">날짜 표시</span>
+      <div class="segmented" role="group" aria-labelledby="lbl-date">
+        <button class="chip" data-key="showDate" data-val="false" type="button">끄기</button>
+        <button class="chip" data-key="showDate" data-val="true" type="button">켜기</button>
+      </div>
+    </div>
+
+    <div class="row">
+      <span class="label" id="lbl-font">글자 모양</span>
+      <div class="segmented" role="group" aria-labelledby="lbl-font">
+        <button class="chip" data-key="font" data-val="dseg" type="button">디지털</button>
+        <button class="chip" data-key="font" data-val="sans" type="button">깔끔</button>
+      </div>
+    </div>
+
+    <div class="row">
+      <span class="label" id="lbl-blink">콜론 깜빡임</span>
+      <div class="segmented" role="group" aria-labelledby="lbl-blink">
+        <button class="chip" data-key="blink" data-val="true" type="button">켜기</button>
+        <button class="chip" data-key="blink" data-val="false" type="button">끄기</button>
+      </div>
+    </div>
+
+    <div class="row">
+      <span class="label" id="lbl-color">숫자 색상</span>
+      <div class="swatches" role="group" aria-labelledby="lbl-color">
+        <button class="swatch" data-color="#FFFFFF" aria-label="화이트" type="button"><span style="background:#FFFFFF"></span></button>
+        <button class="swatch" data-color="#FFB347" aria-label="앰버" type="button"><span style="background:#FFB347"></span></button>
+        <button class="swatch" data-color="#FF5555" aria-label="레드" type="button"><span style="background:#FF5555"></span></button>
+        <button class="swatch" data-color="#4ADE80" aria-label="그린" type="button"><span style="background:#4ADE80"></span></button>
+      </div>
+    </div>
+
+    <div class="row">
+      <label class="label" for="brightness">밝기</label>
+      <div class="slider-wrap">
+        <input type="range" id="brightness" min="20" max="100" step="5" value="100" aria-label="숫자 밝기">
+        <span class="bright-val" id="brightVal" aria-hidden="true">100%</span>
+      </div>
+    </div>
+  </section>
+
+  <noscript><p style="position:fixed;inset:0;display:grid;place-items:center;color:#fff;background:#000;margin:0">이 시계를 사용하려면 자바스크립트를 켜 주세요.</p></noscript>
+
+<script>
+(() => {
+  "use strict";
+
+  const STORAGE_KEY = "black-clock:settings:v1";
+  const COLORS = ["#FFFFFF", "#FFB347", "#FF5555", "#4ADE80"];
+  const DAYS = ["일", "월", "화", "수", "목", "금", "토"];
+
+  const DEFAULTS = Object.freeze({
+    hour24: true,
+    showSec: false,
+    showDate: false,
+    font: "dseg",
+    blink: true,
+    color: "#FFFFFF",
+    brightness: 100
+  });
+
+  const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
+
+  /* ---- Settings: load from localStorage; NEVER write defaults back on load ---- */
+  function loadSettings() {
+    const s = Object.assign({}, DEFAULTS);
+    let raw = null;
+    try {
+      raw = localStorage.getItem(STORAGE_KEY);
+    } catch (_) {}
+    if (!raw) return s;
+
+    try {
+      const saved = JSON.parse(raw);
+      if (saved && typeof saved === "object") {
+        if (typeof saved.hour24 === "boolean") s.hour24 = saved.hour24;
+        if (typeof saved.showSec === "boolean") s.showSec = saved.showSec;
+        if (typeof saved.showDate === "boolean") s.showDate = saved.showDate;
+        if (saved.font === "dseg" || saved.font === "sans") s.font = saved.font;
+        if (typeof saved.blink === "boolean") s.blink = saved.blink;
+        if (COLORS.indexOf(saved.color) !== -1) s.color = saved.color;
+        const b = Number(saved.brightness);
+        if (isFinite(b)) s.brightness = clamp(Math.round(b / 5) * 5, 20, 100);
+      }
+    } catch (_) {}
+    return s;
+  }
+
+  let settings = loadSettings();
+
+  function saveSettings() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+    } catch (_) {}
+  }
+
+  /* ---- Elements ---- */
+  const $ = (id) => document.getElementById(id);
+  const hhEl = $("hh");
+  const mmEl = $("mm");
+  const ssEl = $("ss");
+  const colonEl = $("colon");
+  const ampmEl = $("ampm");
+  const dateEl = $("dateLine");
+  const brightInput = $("brightness");
+  const brightVal = $("brightVal");
+  const stage = $("stage");
+  const backdrop = $("backdrop");
+  const sheet = $("sheet");
+  const closeBtn = $("closeBtn");
+  const timeRow = $("timeRow");
+  const clockWrap = $("clockWrap");
+
+  const chipButtons = Array.from(document.querySelectorAll(".chip[data-key]"));
+  const swatchButtons = Array.from(document.querySelectorAll(".swatch[data-color]"));
+
+  function pad(n) {
+    return n < 10 ? "0" + n : String(n);
+  }
+
+  /* ---- Apply settings to the DOM ---- */
+  function applySettings() {
+    const showSec = settings.showSec === true;
+    const showDate = settings.showDate === true;
+    const hour24 = settings.hour24 === true;
+    const font = settings.font === "sans" ? "sans" : "dseg";
+    const color = COLORS.indexOf(settings.color) !== -1 ? settings.color : DEFAULTS.color;
+    const brightness = clamp(Number(settings.brightness) || 100, 20, 100);
+
+    ssEl.classList.toggle("hidden", !showSec);
+    ssEl.setAttribute("aria-hidden", showSec ? "false" : "true");
+    dateEl.classList.toggle("hidden", !showDate);
+    ampmEl.classList.toggle("hidden", hour24);
+    ampmEl.setAttribute("aria-hidden", hour24 ? "true" : "false");
+
+    document.body.classList.toggle("show-sec", showSec);
+    document.body.classList.toggle("show-date", showDate);
+    document.body.classList.toggle("font-sans", font === "sans");
+
+    document.documentElement.style.setProperty("--digit-color", color);
+    document.documentElement.style.setProperty("--digit-opacity", String(brightness / 100));
+
+    brightInput.value = String(brightness);
+    brightVal.textContent = brightness + "%";
+
+    chipButtons.forEach((btn) => {
+      const key = btn.dataset.key;
+      const raw = btn.dataset.val;
+      const val = raw === "true" ? true : raw === "false" ? false : raw;
+      const on = settings[key] === val;
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+
+    swatchButtons.forEach((btn) => {
+      const on = btn.dataset.color === color;
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+  }
+
+  /* ---- Fit clock into the viewport (never clip the digits) ---- */
+  let fitRaf = 0;
+  function fitClockNow() {
+    const rootStyle = document.documentElement.style;
+    rootStyle.setProperty("--fit", "1");
+
+    const cs = getComputedStyle(stage);
+    const availW = stage.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    const availH = stage.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+
+    const rowW = timeRow.getBoundingClientRect().width;
+    const dateW = settings.showDate ? dateEl.getBoundingClientRect().width : 0;
+    const w = Math.max(rowW, dateW);
+    const h = clockWrap.getBoundingClientRect().height;
+
+    let k = 1;
+    if (w > 0 && availW > 0) k = Math.min(k, availW / w);
+    if (h > 0 && availH > 0) k = Math.min(k, availH / h);
+
+    if (k < 1) {
+      rootStyle.setProperty("--fit", String(Math.max(0.1, Math.floor(k * 1000) / 1000)));
+    }
+  }
+
+  function fitClock() {
+    if (fitRaf) return;
+    fitRaf = requestAnimationFrame(() => {
+      fitRaf = 0;
+      fitClockNow();
+    });
+  }
+
+  /* ---- Render time ---- */
+  function renderTime() {
+    const now = new Date();
+    const hour24 = settings.hour24 === true;
+
+    let h = now.getHours();
+    if (!hour24) {
+      ampmEl.textContent = h < 12 ? "AM" : "PM";
+      h = h % 12 || 12;
+    }
+
+    hhEl.textContent = pad(h);
+    mmEl.textContent = pad(now.getMinutes());
+    ssEl.textContent = pad(now.getSeconds());
+
+    colonEl.classList.toggle("dim", settings.blink === true && now.getSeconds() % 2 === 1);
+
+    if (settings.showDate === true) {
+      const m = now.getMonth() + 1;
+      const d = now.getDate();
+      dateEl.textContent = `${now.getFullYear()}.${pad(m)}.${pad(d)} (${DAYS[now.getDay()]})`;
+    }
+
+    fitClockNow();
+  }
+
+  let lastSecond = -1;
+  let tickTimer = 0;
+  function tick() {
+    const sec = new Date().getSeconds();
+    if (sec !== lastSecond) {
+      lastSecond = sec;
+      renderTime();
+    } else {
+      colonEl.classList.toggle("dim", settings.blink === true && sec % 2 === 1);
+    }
+  }
+
+  function scheduleNextTick() {
+    clearTimeout(tickTimer);
+    const delay = 1000 - (Date.now() % 1000) + 10;
+    tickTimer = setTimeout(() => {
+      tick();
+      scheduleNextTick();
+    }, delay);
+  }
+
+  /* ---- Drawer ---- */
+  function setSheetOpen(open) {
+    sheet.classList.toggle("open", open);
+    backdrop.classList.toggle("open", open);
+    sheet.setAttribute("aria-hidden", open ? "false" : "true");
+    backdrop.setAttribute("aria-hidden", open ? "true" : "false");
+    try { sheet.inert = !open; } catch (_) {}
+    if (open) requestWakeLock();
+  }
+
+  stage.addEventListener("click", () => {
+    setSheetOpen(true);
+    requestWakeLock();
+  });
+
+  stage.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      setSheetOpen(true);
+    }
+  });
+
+  backdrop.addEventListener("click", () => setSheetOpen(false));
+  closeBtn.addEventListener("click", () => setSheetOpen(false));
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && sheet.classList.contains("open")) {
+      setSheetOpen(false);
+    }
+  });
+
+  /* ---- Settings changes ---- */
+  function updateSetting(key, value) {
+    if (settings[key] === value) return;
+    settings[key] = value;
+    saveSettings();
+    applySettings();
+    renderTime();
+  }
+
+  chipButtons.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const raw = btn.dataset.val;
+      const val = raw === "true" ? true : raw === "false" ? false : raw;
+      updateSetting(btn.dataset.key, val);
+    });
+  });
+
+  swatchButtons.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      updateSetting("color", btn.dataset.color);
+    });
+  });
+
+  let brightSaveTimer = 0;
+  function readBrightness() {
+    return clamp(Math.round(Number(brightInput.value) / 5) * 5, 20, 100);
+  }
+
+  brightInput.addEventListener("input", () => {
+    const v = readBrightness();
+    settings.brightness = v;
+    brightVal.textContent = v + "%";
+    document.documentElement.style.setProperty("--digit-opacity", String(v / 100));
+    clearTimeout(brightSaveTimer);
+    brightSaveTimer = setTimeout(saveSettings, 150);
+  });
+
+  brightInput.addEventListener("change", () => {
+    clearTimeout(brightSaveTimer);
+    settings.brightness = readBrightness();
+    brightInput.value = String(settings.brightness);
+    brightVal.textContent = settings.brightness + "%";
+    saveSettings();
+  });
+
+  /* Keep multiple open tabs / windows in sync */
+  window.addEventListener("storage", (e) => {
+    if (e.key !== STORAGE_KEY) return;
+    settings = loadSettings();
+    applySettings();
+    lastSecond = -1;
+    renderTime();
+  });
+
+  /* ---- Screen Wake Lock ---- */
+  let wakeLock = null;
+  async function requestWakeLock() {
+    try {
+      if (!("wakeLock" in navigator) || wakeLock) return;
+      if (document.visibilityState !== "visible") return;
+      wakeLock = await navigator.wakeLock.request("screen");
+      wakeLock.addEventListener("release", () => { wakeLock = null; });
+    } catch (_) {
+      wakeLock = null;
+    }
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      lastSecond = -1;
+      renderTime();
+      requestWakeLock();
+      scheduleNextTick();
+    }
+  });
+
+  /* ---- Layout events ---- */
+  window.addEventListener("resize", fitClock);
+  window.addEventListener("orientationchange", () => {
+    fitClock();
+    setTimeout(fitClock, 250);
+  });
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", fitClock);
+  }
+
+  /* Re-fit once the DSEG webfont finishes loading (or fails) */
+  if (document.fonts) {
+    document.fonts.ready.then(fitClock).catch(() => {});
+    try {
+      document.fonts.addEventListener("loadingdone", fitClock);
+    } catch (_) {}
+  }
+
+  /* ---- Service Worker (offline support) ---- */
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("./sw.js").catch((err) => {
+        console.warn("Service worker registration failed:", err);
+      });
+    });
+  }
+
+  /* ---- Boot ---- */
+  applySettings();
+  setSheetOpen(false);
+  lastSecond = new Date().getSeconds();
+  renderTime();
+  requestWakeLock();
+  scheduleNextTick();
+  fitClock();
+})();
+</script>
+</body>
+</html>

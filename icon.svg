@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="블랙 시계">
+  <rect width="512" height="512" fill="#000000"/>
+  <g fill="#ffffff" transform="translate(35.84 175.65) scale(1.6070)">
+    <rect x="14.00" y="9.80" width="14.00" height="30.40" rx="5.88"/>
+    <rect x="14.00" y="59.80" width="14.00" height="30.40" rx="5.88"/>
+    <rect x="50.80" y="0.00" width="38.40" height="14.00" rx="5.88"/>
+    <rect x="50.80" y="43.00" width="38.40" height="14.00" rx="5.88"/>
+    <rect x="50.80" y="86.00" width="38.40" height="14.00" rx="5.88"/>
+    <rect x="85.00" y="9.80" width="14.00" height="30.40" rx="5.88"/>
+    <rect x="41.00" y="59.80" width="14.00" height="30.40" rx="5.88"/>
+    <rect x="154.80" y="0.00" width="38.40" height="14.00" rx="5.88"/>
+    <rect x="154.80" y="86.00" width="38.40" height="14.00" rx="5.88"/>
+    <rect x="145.00" y="9.80" width="14.00" height="30.40" rx="5.88"/>
+    <rect x="189.00" y="9.80" width="14.00" height="30.40" rx="5.88"/>
+    <rect x="145.00" y="59.80" width="14.00" height="30.40" rx="5.88"/>
+    <rect x="189.00" y="59.80" width="14.00" height="30.40" rx="5.88"/>
+    <rect x="225.80" y="0.00" width="38.40" height="14.00" rx="5.88"/>
+    <rect x="225.80" y="86.00" width="38.40" height="14.00" rx="5.88"/>
+    <rect x="216.00" y="9.80" width="14.00" height="30.40" rx="5.88"/>
+    <rect x="260.00" y="9.80" width="14.00" height="30.40" rx="5.88"/>
+    <rect x="216.00" y="59.80" width="14.00" height="30.40" rx="5.88"/>
+    <rect x="260.00" y="59.80" width="14.00" height="30.40" rx="5.88"/>
+    <circle cx="122.00" cy="31.00" r="6.86"/>
+    <circle cx="122.00" cy="69.00" r="6.86"/>
+  </g>
+</svg>
